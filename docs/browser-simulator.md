@@ -504,6 +504,41 @@ current Specter-DIY WebAssembly runtime from source, then verifies inspection
 activation, shutdown, request-ID-safe baseline comparison, and normal restart
 with real firmware.
 
+## Headless automation interface
+
+The simulator exposes no test-only hooks into the wallet; automation drives
+the same surface a visitor does. Three channels carry everything, and
+`web/tests/test-automation-contract.mjs` pins their names so a rename is a
+test failure rather than a silent break of an external tool:
+
+- **Page to worker** (`postMessage` to `runtime-worker.js`): `start` boots the
+  runtime; `pointer` with `{x, y, down}` is a touch at canvas pixels (the
+  worker hands it to the exported `Module._browser_pointer`); `usb-data`
+  carries host bytes; `sd-insert`, `sd-eject`, `sd-import`, `sd-export`,
+  `sd-delete`, `sd-list` and `card-insert`, `card-remove`, `card-create`,
+  `card-reset`, `card-list` move the card peripherals; `state-import` and
+  `state-remove-prefix` manage persisted files; `snapshot` asks for the
+  current state. Requests carry a `requestId` that the reply repeats.
+- **Worker to page**: `hello` once the runtime is up, the display frames
+  (an `OffscreenCanvas` the page transfers, or raw pixels through a 2D
+  context when that is unavailable), the file and state listings, and the
+  Developer Options inspector replies (`inspector-state`, `inspector-file`,
+  `inspector-memory`), which read the running MicroPython's filesystem and
+  memory and never evaluate code.
+- **Page to parent** (embedded previews only, `parent.postMessage` to the
+  preview origin): `child-awaiting-peripherals`, `child-height`,
+  `peripherals-snapshot`, `peripheral-state`, `simulator-running` and
+  `simulator-error`.
+
+What the interface does not carry: structured screen content. The wallet draws
+with LVGL into the framebuffer, so a tool that needs the current screen's title
+and buttons reads pixels, or adds its own frozen hook in a dedicated firmware
+build. Touch is by canvas pixel, so a tool maps controls to positions itself.
+The browser UI tests under `web/tests/` (`test-inspector.mjs`,
+`test-network-policy.mjs`, `test-site.mjs`) are the reference clients: they
+boot the real runtime headless against `TEST_BASE_URL`, a loopback-only
+server, and never reach beyond it.
+
 ## Browser compatibility
 
 GitHub Pages does not provide COOP/COEP response headers. This build does not
