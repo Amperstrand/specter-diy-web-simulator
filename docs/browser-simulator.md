@@ -539,3 +539,38 @@ dispatch a preview and cannot write repository contents. The writer restricts
 changed paths to the current PR (or evictions by the publisher) and pushes only to the official
 `gh-pages` branch. The job-level `contents: write` permission remains repository
 wide; enforce the actual authorization boundary with branch/ruleset protection.
+
+## The trace console: the harness's way in
+
+The Specter DIY regression harness (`SPECTER_TARGET=browser` of its Robot keywords) runs the
+same story suites on the browser build as on the unix simulator and the board. It needs what
+`tools/legacy_sim/trace_sim.py` gives it there: a `{"event":"screen", …}` line per screen and
+an acknowledgement per command, over a channel. A dedicated build of this simulator carries
+that console:
+
+- `web/browser/runtime/browser_trace.py` — **generated** from the harness's trace launcher
+  (`gen_trace_browser.py` there): instrumentation, widget registries, snapshot and command
+  dispatch copied verbatim; the transport is two files under `/bridge` that the worker polls
+  (`trace-in.bin`, `trace-out.bin`); the base class is `SpecterGUI`, which is what `main.py`
+  instantiates where `platform.simulator` is false (`sys.platform` is `webassembly` here).
+- `web/browser/runtime/trace-boot.py` — `boot.py`'s path (imports, folders, the card) with the
+  console in place of the inspector. The worker selects it as MicroPython's entry when its
+  `start` message says `trace`, carries `trace-input` in, and posts `trace-output` as it posts
+  `usb-output` — the USB bridge's own shape.
+- `web/tools/trace-bridge.mjs` — one headless Chromium page on a built checkout, served on
+  127.0.0.1; the unix simulator's GUI and USB protocols on two free ports of 127.0.0.1; the
+  shipped page, with the worker's constructor and `postMessage` wrapped from the host so the
+  start message selects the entry and inserts the card the unix simulator always has
+  (`--no-sd` leaves it out). Nothing is fixed, nothing leaves the loopback.
+
+```
+./run-local.sh            # BUILD_ONLY=1 SPECTER_REF=<firmware sha>: the build current.json names
+cd web && npm ci && npx playwright install chromium
+node tools/trace-bridge.mjs --web .        # {"gui":P,"usb":Q,"http":R}
+```
+
+What the browser build does not have: a reboot. The firmware's wipe is the hardware's (an
+umount of `/flash`, `pyb.Flash`, then `pyb.hard_reset()`), none of which this runtime has, so a
+wipe confirmed on the panel is followed by silence — the one story (`wipe.confirm`) of the ten
+the harness ran on 2026-12-29 that fails here, the nine others pass. What a reboot means for a
+page (the worker started again on an empty `/state`) is an open design question.

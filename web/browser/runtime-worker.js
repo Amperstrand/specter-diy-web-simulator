@@ -410,6 +410,16 @@ function handle(data) {
       combined.set(previous);
       combined.set(incoming, previous.byteLength);
       fs.writeFile(path, combined);
+    } else if (data.type === 'trace-input') {
+      // the trace console of the harness (browser_trace.py): the lines it sends, as usb-data carries the host's bytes
+      const incoming = data.bytes instanceof Uint8Array ? data.bytes : new Uint8Array(data.bytes);
+      const path = '/bridge/trace-in.bin';
+      const previous = fs.analyzePath(path).exists ? fs.readFile(path) : new Uint8Array();
+      if (previous.byteLength + incoming.byteLength > (1 << 20)) throw new Error('trace receive queue is full');
+      const combined = new Uint8Array(previous.byteLength + incoming.byteLength);
+      combined.set(previous);
+      combined.set(incoming, previous.byteLength);
+      fs.writeFile(path, combined);
     } else if (data.type === 'card-insert') {
       const slot = cardSlot(data.slot);
       if (!fs.analyzePath(`/state/cards/${slot}/private.key`).exists) createCard(fs, slot);
@@ -458,6 +468,16 @@ function flushUsb(fs) {
   fs.unlink(path);
   send('usb-output', { bytes });
 }
+
+// What the trace console of the harness wrote (browser_trace.py): posted whole, as usb-output is.
+function flushTrace(fs) {
+  const path = '/bridge/trace-out.bin';
+  if (!fs.analyzePath(path).exists) return;
+  const bytes = fs.readFile(path);
+  if (!bytes.byteLength) return;
+  fs.unlink(path);
+  send('trace-output', { bytes });
+}
 onmessage = async ({ data }) => {
   if (data.type !== 'start') {
     if (runtimeReady) handle(data); else pending.push(data);
@@ -489,7 +509,8 @@ onmessage = async ({ data }) => {
       headlessDisplay,
       // Browser MicroPython heap is independent of hardware RAM. The full
       // wallet import needs the previously proven 64M; MockUI stays lean.
-      arguments: ['-X', `heapsize=${program === 'mockui' ? '16M' : '64M'}`, data.sdProbe ? '/browser/sd-probe.py' : data.qrProbe ? '/browser/qr-probe.py' : data.cardProbe ? '/browser/card-probe.py' : data.diag ? '/browser/diagnose.py' : data.program === 'mockui' ? '/browser/mockui-boot.py' : '/browser/boot.py', '/state'],
+      // `trace` selects the trace console's entry (trace-boot.py), the harness's way in (web/tools/trace-bridge.mjs)
+      arguments: ['-X', `heapsize=${program === 'mockui' ? '16M' : '64M'}`, data.trace ? '/browser/trace-boot.py' : data.sdProbe ? '/browser/sd-probe.py' : data.qrProbe ? '/browser/qr-probe.py' : data.cardProbe ? '/browser/card-probe.py' : data.diag ? '/browser/diagnose.py' : data.program === 'mockui' ? '/browser/mockui-boot.py' : '/browser/boot.py', '/state'],
       monitorRunDependencies: remaining => send('loading-progress', { remaining }),
       locateFile: path => data.build + path + assetSuffix,
       preRun: [() => {
@@ -516,6 +537,7 @@ onmessage = async ({ data }) => {
           for (const item of pending.splice(0)) handle(item);
           setInterval(flushQr, 50);
           setInterval(() => flushUsb(Module.FS), 20);
+          setInterval(() => flushTrace(Module.FS), 20);
           setInterval(pollScanner, 80);
           pollScanner();
           setTimeout(() => send('running'), 500);
